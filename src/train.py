@@ -73,6 +73,8 @@ def prepare_examples(frame, tokenizer, max_length, name):
 
 def prepare_data(args, tokenizer):
     data = pd.read_csv(args.data, dtype=str, keep_default_na=False)
+    data = data.drop_duplicates()
+    data = data.drop_duplicates(subset="chat_id", keep=False)
     if not data["chat_id"].is_unique or data["target"].str.strip().eq("").any():
         raise ValueError("Повторяющиеся chat_id или пустые target")
     train, evaluation = train_test_split(data, test_size=0.3, random_state=args.seed)
@@ -112,7 +114,7 @@ def load_model(model_id, dtype):
         bnb_4bit_compute_dtype=dtype,
     )
     model = AutoModelForCausalLM.from_pretrained(
-        model_id, device_map={"": 0}, torch_dtype=dtype,
+        model_id, device_map={"": 0}, dtype=dtype,
         attn_implementation="sdpa", quantization_config=quantization,
     )
     model.config.use_cache = False

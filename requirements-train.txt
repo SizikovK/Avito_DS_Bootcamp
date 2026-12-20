@@ -1,4 +1,4 @@
 -r requirements.txt
 accelerate>=1.0,<2
 peft>=0.17,<0.19
-bitsandbytes>=0.46.1,<0.49
+bitsandbytes>=0.50,<0.51
