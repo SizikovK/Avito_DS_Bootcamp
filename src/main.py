@@ -8,12 +8,13 @@ import tempfile
 from pathlib import Path
 from urllib.request import urlretrieve
 
-MODEL_URL = "https://github.com/SizikovK/Avito_DS_Bootcamp/releases/download/bert-v1.0/xlm-roberta-qa-4epochs.tar.gz"
-MODEL_PATH = Path("artifacts/xlm-roberta-qa-extra-2/model")
-QUESTION = "Какую максимальную цену покупатель предложил или назвал приемлемой?"
+from src.decoding import NONE_THRESHOLD, QUESTION, PricePredictor
+
+MODEL_URL = "https://github.com/SizikovK/Avito_DS_Bootcamp/releases/download/bert-v2.0/xlm-roberta-qa-full-5epochs.tar.gz"
+MODEL_PATH = Path("artifacts/xlm-roberta-full-5epochs/model")
 
 
-def parse_dialogue(text):
+def parse_dialogue(text: str) -> list[dict]:
     messages = json.loads(text)
     if not isinstance(messages, list) or not messages:
         raise ValueError("Диалог должен быть непустым JSON-массивом")
@@ -27,7 +28,7 @@ def parse_dialogue(text):
     return messages
 
 
-def load_dialogues(args):
+def load_dialogues(args: argparse.Namespace) -> list[dict]:
     if args.text is not None:
         return [{"chat_id": "input", "messages": parse_dialogue(args.text)}]
 
@@ -52,7 +53,7 @@ def load_dialogues(args):
     return dialogues
 
 
-def ensure_model(path):
+def ensure_model(path: Path) -> Path:
     if (path / "config.json").is_file():
         return path
     if path != MODEL_PATH:
@@ -77,47 +78,7 @@ def ensure_model(path):
     return path
 
 
-class PricePredictor:
-    def __init__(self, model_path, batch_size=None):
-        import torch
-        from transformers import pipeline
-
-        gpu = torch.cuda.is_available()
-        self.batch_size = batch_size or (16 if gpu else 1)
-        self.model = pipeline(
-            "question-answering",
-            model=str(model_path),
-            tokenizer=str(model_path),
-            device=0 if gpu else -1,
-        )
-
-    def predict(self, dialogues):
-        inputs = [
-            {
-                "question": QUESTION,
-                "context": "\n".join(
-                    f"{'Продавец' if message['side'] else 'Покупатель'}: {message['text']}"
-                    for message in dialogue["messages"]
-                ),
-            }
-            for dialogue in dialogues
-        ]
-        answers = self.model(
-            inputs,
-            batch_size=self.batch_size,
-            handle_impossible_answer=True,
-            max_seq_len=384,
-            doc_stride=128,
-            max_answer_len=32,
-        )
-        if isinstance(answers, dict):
-            answers = [answers]
-        if len(answers) != len(dialogues):
-            raise ValueError("Число ответов модели не совпало с числом диалогов")
-        return [answer["answer"].strip().rstrip("? \n\r\t") or "NONE" for answer in answers]
-
-
-def save_predictions(path, dialogues, predictions):
+def save_predictions(path: Path, dialogues: list[dict], predictions: list[str]):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as output:
         writer = csv.writer(output)
@@ -135,7 +96,9 @@ def main():
     source.add_argument("--text", help="JSON-массив сообщений одного диалога")
     parser.add_argument("--output", type=Path, default=Path("answer.csv"))
     parser.add_argument("--model", type=Path, default=MODEL_PATH)
+    parser.add_argument("--question", default=QUESTION)
     parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--threshold", type=float, default=NONE_THRESHOLD)
     args = parser.parse_args()
     if args.batch_size is not None and args.batch_size < 1:
         parser.error("batch-size должен быть положительным")
@@ -144,7 +107,7 @@ def main():
     try:
         dialogues = load_dialogues(args)
         model_path = ensure_model(args.model)
-        predictor = PricePredictor(model_path, args.batch_size)
+        predictor = PricePredictor(model_path, args.batch_size, args.question, args.threshold)
         predictions = predictor.predict(dialogues)
         if args.text is not None:
             print(predictions[0])

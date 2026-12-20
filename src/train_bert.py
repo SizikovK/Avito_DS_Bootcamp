@@ -14,12 +14,12 @@ from transformers import (
     set_seed,
 )
 
+from src.decoding import DOC_STRIDE, MAX_LENGTH, QUESTION
 
 MODEL_ID = "deepset/xlm-roberta-base-squad2"
-QUESTION = "Какую максимальную цену покупатель предложил или назвал приемлемой?"
 
 
-def prepare_examples(data, tokenizer):
+def prepare_examples(data, tokenizer, question=QUESTION):
     examples = []
     skipped = 0
 
@@ -46,11 +46,11 @@ def prepare_examples(data, tokenizer):
             continue
 
         encoded = tokenizer(
-            QUESTION,
+            question,
             context,
             truncation="only_second",
-            max_length=384,
-            stride=128,
+            max_length=MAX_LENGTH,
+            stride=DOC_STRIDE,
             return_overflowing_tokens=True,
             return_offsets_mapping=True,
         )
@@ -66,8 +66,12 @@ def prepare_examples(data, tokenizer):
             start_position = end_position = input_ids.index(tokenizer.cls_token_id)
 
             for start, end in spans:
-                start_tokens = [i for i in context_tokens if offsets[i][0] <= start < offsets[i][1]]
-                end_tokens = [i for i in context_tokens if offsets[i][0] < end <= offsets[i][1]]
+                start_tokens = [
+                    i for i in context_tokens if offsets[i][0] <= start < offsets[i][1]
+                ]
+                end_tokens = [
+                    i for i in context_tokens if offsets[i][0] < end <= offsets[i][1]
+                ]
                 if start_tokens and end_tokens:
                     start_position = start_tokens[0]
                     end_position = end_tokens[-1]
@@ -94,12 +98,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="data/train.csv")
     parser.add_argument("--model", default=MODEL_ID)
+    parser.add_argument("--question", default=QUESTION)
     parser.add_argument("--output", type=Path, default=Path("artifacts/xlm-roberta-qa"))
     parser.add_argument("--epochs", type=float, default=2)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--learning-rate", type=float, default=2e-5)
     parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--full-train", action="store_true", help="Обучение на всём train без внутреннего разбиения")
+    parser.add_argument("--eval-data", default="data/val.csv", help="Внешняя оценка для --full-train")
     args = parser.parse_args()
     if not args.prepare_only and args.output.exists() and any(args.output.iterdir()):
         parser.error("Папка output не пуста: выберите другое имя")
@@ -110,13 +117,20 @@ def main():
     data = data.drop_duplicates(subset="chat_id", keep=False)
     data = data[data["target"].str.strip().ne("")]
 
-    splitter = GroupShuffleSplit(n_splits=1, test_size=0.3, random_state=322)
-    train_indices, eval_indices = next(splitter.split(data, groups=data["payload"]))
+    if args.full_train:
+        train_data = data
+        eval_data = pd.read_csv(args.eval_data, dtype=str, keep_default_na=False)
+    else:
+        splitter = GroupShuffleSplit(n_splits=1, test_size=0.3, random_state=322)
+        train_indices, eval_indices = next(splitter.split(data, groups=data["payload"]))
+        train_data = data.iloc[train_indices]
+        eval_data = data.iloc[eval_indices]
+
     tokenizer = AutoTokenizer.from_pretrained(args.model)
     print("Train:")
-    train = prepare_examples(data.iloc[train_indices], tokenizer)
+    train = prepare_examples(train_data, tokenizer, args.question)
     print("Eval:")
-    evaluation = prepare_examples(data.iloc[eval_indices], tokenizer)
+    evaluation = prepare_examples(eval_data, tokenizer, args.question)
 
     if args.prepare_only:
         return
@@ -135,9 +149,10 @@ def main():
         logging_steps=10,
         eval_strategy="no" if short_run else "epoch",
         save_strategy="no" if short_run else "epoch",
-        save_total_limit=2,
-        load_best_model_at_end=not short_run,
-        metric_for_best_model="eval_loss",
+        save_total_limit=None if args.full_train else 2,
+        load_best_model_at_end=not short_run and not args.full_train,
+        metric_for_best_model="eval_loss" if not args.full_train else None,
+        prediction_loss_only=True,
         report_to="none",
         seed=322,
     )

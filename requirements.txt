@@ -1,8 +1,7 @@
-pandas
-langchain_ollama
-langchain_core
 transformers>=4.57,<5
 sentencepiece
 protobuf
+numpy
+pandas
 scikit-learn
-ipywidgets
+accelerate>=1.0,<2
