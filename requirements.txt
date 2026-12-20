@@ -1,0 +1,6 @@
+pandas
+langchain_ollama
+langchain_core
+torch
+transformers>=4.57,<5
+sentencepiece
